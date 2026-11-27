@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 
 from context import ContextManager
 from output_check import clean_model_output
+from reminder import Reminder, ReminderStore, parse_hours
 from sarashina import SarashinaClient, SarashinaError
 from search import ComposeResult, SearchRequest, Searcher, read_scope
 from search_index import Indexer, SearchIndex
@@ -171,6 +172,10 @@ searcher = Searcher(
     exhaustive_rounds=int(os.getenv("SEARCH_EXHAUSTIVE_ROUNDS", "5")),
 ) if search_index else None
 indexer: Indexer | None = None
+# --- 返信忘れのリマインド ---
+REMINDER_ENABLED = os.getenv("REMINDER_ENABLED", "true").lower() not in ("0", "false", "no")
+REMINDER_DB = os.getenv("REMINDER_DB", os.path.join(os.path.dirname(__file__), "..", "data", "reminders.db"))
+reminder: Reminder | None = None
 
 contexts = ContextManager(
     sarashina,
@@ -269,11 +274,29 @@ async def on_ready() -> None:
         log.info("検索インデックスを開始しました (発言 %d 件 / ベクトル化済み %d チャンク / 未処理 %d チャンク)",
                  msgs, chunks, search_index.pending_count())
 
+    global reminder
+    if REMINDER_ENABLED and reminder is None:
+        guild_ids = {ch.guild.id for cid in CHANNEL_IDS if (ch := client.get_channel(cid)) and getattr(ch, "guild", None)}
+        reminder = Reminder(
+            client, sarashina, ReminderStore(REMINDER_DB), guild_ids, model=CONTEXT_MODEL,
+            delay_hours=float(os.getenv("REMINDER_DELAY_HOURS", "24")),
+            max_age_hours=float(os.getenv("REMINDER_MAX_AGE_HOURS", "72")),
+            interval=float(os.getenv("REMINDER_CHECK_INTERVAL", "300")),
+            quiet_hours=parse_hours(os.getenv("REMINDER_QUIET_HOURS", "0-8")),
+            tz=os.getenv("REMINDER_TIMEZONE", "Asia/Tokyo"),
+            broadcast_enabled=os.getenv("REMINDER_BROADCAST", "true").lower() not in ("0", "false", "no"),
+            dry_run=os.getenv("REMINDER_DRY_RUN", "false").lower() in ("1", "true", "yes"),
+        )
+        reminder.start()
+        log.info("返信忘れのリマインドを開始しました (%s)", reminder.store.stats() or "記録なし")
+
 
 @client.event
 async def on_raw_message_delete(payload: discord.RawMessageDeleteEvent) -> None:
     if search_index:
         search_index.delete_message(payload.message_id)
+    if reminder:
+        reminder.on_delete(payload.message_id)
 
 
 @client.event
@@ -380,6 +403,8 @@ async def think(
 async def on_message(message: discord.Message) -> None:
     if indexer:
         indexer.on_message(message)  # 検索インデックスへのリアルタイム取り込み
+    if reminder:
+        reminder.on_message(message)  # メンション・呼びかけを返信待ちとして記録
     if message.author.bot or not is_target(message):
         return
     question = clean_content(message)

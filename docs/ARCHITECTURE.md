@@ -1,4 +1,4 @@
-# Sarashina Discord Bot の仕組み
+{# Sarashina Discord Bot の仕組み
 
 Discord のチャンネルに書き込まれた質問に、国産 LLM **Sarashina**（SB Intuitions）の API で答える Bot です。
 「サーバーの過去の会話を背景に答える」ことを最重要にしており、普通の質問への回答と、過去ログの検索（RAG）の2系統で返答を作ります。
@@ -288,7 +288,30 @@ flowchart LR
 
 ---
 
-## 10. ファイル構成
+## 10. 返信忘れのリマインド（`reminder.py`）
+
+質問への回答とは別に、Bot が自分から通知を出す機能。
+
+```mermaid
+flowchart TD
+    A[on_message: メンション / @everyone・@here・ロール] -->|記録のみ・API なし| DB[(data/reminders.db)]
+    L[5分ごとの確認ループ] --> D{24時間たった pending?}
+    D -->|深夜・72時間超| X[送らない / 後で]
+    D --> U[元の発言＋同じ人の前後5分の連投をまとめる]
+    U --> R{返信マーク・スレッド・リアクションあり?}
+    R -->|あり| OK[answered]
+    R -->|なし| S{リンク・メンションだけ?}
+    S -->|はい| SK[skipped]
+    S -->|いいえ| N[nano: 返事が必要か / その後答えたか]
+    N -->|不要・回答済み| OK
+    N -->|未返信| P[元の発言に返信して、未返信の相手だけメンション]
+```
+
+- API は nano だけ（期限が来て規則で決まらなかったものに1件1回）。mini の枠は使わない
+- 全体への呼びかけでは全員へのメンションはせず、元の発言への返信で知らせる
+- 同じ発言には1回だけ送る（status = reminded）
+
+## 11. ファイル構成
 
 | ファイル | 役割 |
 |---|---|
@@ -298,6 +321,9 @@ flowchart LR
 | `bot/search_index.py` | SQLite の索引（発言・チャンク・ベクトル）と、取り込み（`Indexer`: リアルタイム・巡回・ベクトル化） |
 | `bot/context.py` | チャンネル要約（nano で差分更新）と、直前の会話の会話履歴化（`recent_turns`） |
 | `bot/thinking.py` | 思考プロンプト、作業計画、処理中ステータスの描画とアニメーション |
+| `bot/reminder.py` | 返信忘れのリマインド（記録・返信の判定・投稿） |
 | `bot/output_check.py` | 最終出力の再検査（捏造リンク・参考一覧の除去、引用の裏付け検査、暴走の抑制） |
 | `data/search.db` | 索引（Git 管理外） |
+| `data/reminders.db` | リマインドの記録（Git 管理外） |
 | `logs/bot.log` | ログ（日次ローテーション、7日で自動削除） |
+}

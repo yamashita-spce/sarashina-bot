@@ -12,12 +12,15 @@ Discord の指定チャンネルの投稿に、国産LLM Sarashina (SB Intuition
 - `bot/thinking.py` — 思考プロンプト（初回/見直し/回答設計）、`ThinkingView`（思考メモの保持と、段階 `PHASES`・スピナー・進捗バーのステータス描画）、`Animator`（バックグラウンドタスクで `STREAM_EDIT_INTERVAL` ごとにステータスを再描画）、`ThrottledEditor`
 - `bot/search.py` — `Searcher`。`route()`(nano で検索判定＋条件抽出, JSON mode) → `search()`(embedding ベクトル検索＋LIKE キーワード検索 → rerank → nano 関連判定で会話と中心発言を選ぶ。期間指定で0件なら期間なしで再検索) → `format_locate()`(リンク付き一覧) / `summarize()`(mini で要約、`[n]` を jump_url リンクに変換)。`allowed_channels()` で質問者が見えるチャンネルに限定
 - `bot/search_index.py` — `SearchIndex`(SQLite: messages/chunks/channel_state。チャンクは保存時は embedding=NULL、後で `set_embedding`。ベクトルは 256 次元に切り詰め正規化し numpy 行列でメモリ保持) と `Indexer`(3つのタスク: `_crawl_loop`=取りこぼし補完 `catch_up`＋過去ログ `backfill`（新しいチャンネル順・1年まで）、`_flush_loop`=`on_message` で受けた新着を会話が3分途切れたら保存、`_embed_loop`=未処理チャンクを新しい順にベクトル化（`wait_for_headroom(20)`）)
+- `bot/reminder.py` — 返信忘れのリマインド。`Reminder.on_message` がメンション/全体呼びかけを `ReminderStore`(data/reminders.db) に記録 → `_loop` が `REMINDER_CHECK_INTERVAL` ごとに期限切れを `check()`（`message_unit` で前後の連投をまとめる → 返信マーク/スレッド/リアクションで規則判定 → リンク・メンションだけなら不要 → nano `JUDGE_PROMPT` で needs_reply/answered）→ 未返信の相手だけメンションして元発言に返信
 - 設定はすべてルートの `.env`（`.env.example` 参照）
 
 ## on_message の流れ
 ステータス行で返信し Animator 開始 → `searcher.route()` で検索判定（検索なら `handle_search` → 結果を新規投稿してステータス削除で終了）→ 文脈要約(nano) →（`THINKING_ENABLED` 時のみ `think()`: 思考→見直し→mini 枠 `reserve()`→回答設計/待機）→ mini 枠を予約し埋まっていれば「⏳ 回答の順番を待っています」表示 → `sarashina.chat(slot=...)` で mini の回答を一括生成（この間ステータスは「✍️ 回答を書いています」）→ Animator 停止 → 回答を**新規メッセージ**で投稿 → ステータスのメッセージを削除
 
 ## ユーザー要望・決定事項（最新）
+- **返信忘れのリマインド**（ユーザー要望: メンションで質問・全体に呼びかけて1日返信が無ければ、その人にメンションしてリマインド）: 元の発言への返信で、返信していない相手だけにメンション。全体呼びかけは全員へのメンションはしない。1回だけ・深夜は送らない・72時間超は送らない
+  - 実データで検証した設計判断: 多くのメンションは「リンク共有＋`@名前`」の見てね型で、単独の発言だけ見ると誤検知が多い（42件中11件が誤検知）→ 同じ人が前後5分に続けて書いた発言をまとめて判定、リンク・メンションだけは不要、共有・報告は不要とプロンプトで明示。nano は疑問文を「不要」にしがちなので、URL を除いて疑問符があれば質問とみなす。返信マークは同じまとまりの別の発言に付くこともあるので、まとまり全体で見る。改善後は42件中1件（実際の返信漏れ）だけがリマインド対象
 - **速さより回答の質を優先**（レート制限を考慮しつつ遅くなってもよい）→ 思考 on、`check_and_revise`（nano が「まず自分で解いて比較」→重大な問題だけ mini が1回書き直す）
 - **thinking の UX はパーソナライズ**: `make_plan`（nano, `PLAN_LABELS_PROMPT`）で質問ごとに4段階（gather/think/verify/write）の具体的ラベルを作り、`ThinkingView` が質問者名・topic・段階の進み具合・見つかった会話のメモ（`note()`）と一緒に表示。フェーズ→段階の対応は `PHASE_STAGE`
 - mini の枠待ちは `wait_for_mini()` に集約（予約→待機）。待つ間は `view.thinking_labels()` の質問に合わせた思考ラベルを `cycle` で切り替えて表示（ユーザー要望: 待たせている間も thinking を見せる）
