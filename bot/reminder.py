@@ -315,7 +315,7 @@ class Reminder:
             return None
 
         # 4. リマインドを送る (元の発言への返信。メンションは返信待ちの相手だけ)
-        message = self._compose(p, reminded, summary)
+        message = self._compose(p, reminded, summary, original.jump_url)
         if self.dry_run:
             log.info("[dry-run] リマインド (message %s): %s", p.message_id, message)
         else:
@@ -358,7 +358,7 @@ class Reminder:
         log.info("返信の判定 (message %s, 相手 %s): %s", p.message_id, target or "全体", verdict)
         return verdict
 
-    def _compose(self, p: Pending, targets: list[int], summary: str) -> str:
+    def _compose(self, p: Pending, targets: list[int], summary: str, url: str) -> str:
         hours = (time.time() - p.created_at) / 3600
         when = "昨日" if hours < 48 else f"{int(hours // 24)}日前"
         about = summary.strip().rstrip("。") or "質問"
@@ -366,7 +366,7 @@ class Reminder:
             about = f"「{about}」"
         if p.kind == "broadcast":
             return (f"{when}の{p.author_name}さんの呼びかけ ({about}) に、まだ誰からも返信がないみたいです。"
-                    "見ていなかった人は確認してみてください 👀")
+                    f"見ていなかった人は確認してみてください 👀\n-# 元の発言: {url}")
         mentions = " ".join(f"<@{t}>" for t in targets)
         return (f"{mentions} {when}の{p.author_name}さんからの{about}、まだ返信がないみたいです。"
-                "お手すきのときに確認してみてください 🙏")
+                f"お手すきのときに確認してみてください 🙏\n-# 元の発言: {url}")
