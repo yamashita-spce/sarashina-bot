@@ -64,6 +64,25 @@ JUDGE_PROMPT = """あなたは Discord サーバーの「返信忘れ」チェ�
 summary には、★の発言 (メンションを付けた発言) が何についての質問・依頼かを「〜の件」の形で20字以内で書く (書かれている内容だけから。推測で補わない)。
 JSON だけを返す: {"needs_reply": true/false, "answered": true/false, "summary": "〜の件"}"""
 
+# 返信待ちの「質問の中身」が自分でしゃべる一言 (ユーザー要望: 擬人化・ちょいエロ・お笑い)
+VOICE_PROMPT = """あなたは仲の良い友達同士の Discord サーバーの、ノリの良いリマインド係です。
+返事をもらえていない質問・依頼 (「〜の件」) を擬人化して、その件が相手に向かってしゃべるセリフを作ってください。
+笑いのコツ:
+- 質問の中身の言葉を、色っぽい意味にも取れる「掛け言葉」にする (例: カレーなら「煮込まれる」「とろとろ」、書類なら「ハンコ押して」)
+- 待たされている側の感情 (拗ねる・焦れる・健気・重い恋人・ツンデレ など) を大げさに
+- ちょっとだけ色っぽい・思わせぶり (際どい言い回し止まり。露骨な性的表現・下品な単語は禁止)
+- 最後にオチ・ツッコミどころを置く
+制約: セリフは60字以内、絵文字は最後に1つまで。メンション・URL・人名は書かない。
+intro は「〜の件」に続く地の文 (20字以内)。件の中身に合った状況を自分で考える (例の intro は使い回さない)。
+例 (別の話題なので、そのまま使わないこと):
+- カレーの件 / intro「が鍋の中でのぼせています。」 / line「もう二日も煮込まれて、私とろとろなんですけど…。スプーン、入れてくれないの？🍛」
+- 書類の件 / intro「が既読の向こうで震えてます。」 / line「ずっと机の上で広げて待ってるのに…。いい加減、ハンコ押してよ📄」
+- 映画の件 / intro「から重めのLINEが届いています。」 / line「暗いところで二人きりになれると思ってたのに。上映、もう始まっちゃうよ？🎬」
+今回の件について、方向性の違う候補を3つ作り、一番笑えるものを best (0〜2) で選ぶ。
+JSON だけを返す: {"candidates": [{"intro": "...", "line": "..."}, ...], "best": 0}"""
+# 際どすぎる・壊れた文面は使わず定型文にする
+VOICE_NG = re.compile(r"https?://|<@|@|セックス|エッチ|ちんこ|ちんぽ|まんこ|おっぱい|乳首|射精|挿入|勃起|フェラ|オナ|性器|陰|全裸|レイプ|犯")
+
 
 @dataclass
 class Pending:
@@ -165,6 +184,8 @@ class Reminder:
         broadcast_enabled: bool = True,
         exclude_ids: set[int] | None = None,
         dry_run: bool = False,
+        voice_enabled: bool = True,
+        voice_model: str | None = None,
     ) -> None:
         self.client = client
         self.sarashina = sarashina
@@ -178,6 +199,8 @@ class Reminder:
         self.tz = ZoneInfo(tz)
         self.broadcast_enabled = broadcast_enabled
         self.exclude_ids = exclude_ids or set()
+        self.voice_enabled = voice_enabled  # 件を擬人化した一言を添える (false なら定型文)
+        self.voice_model = voice_model  # None なら Sarashina クライアントの既定 (mini)
         self.dry_run = dry_run  # true ならリマインドを送らずログに出すだけ
         self._task: asyncio.Task | None = None
 
@@ -315,7 +338,9 @@ class Reminder:
             return None
 
         # 4. リマインドを送る (元の発言への返信。メンションは返信待ちの相手だけ)
-        message = self._compose(p, reminded, summary, original, unit)
+        about = summary.strip().rstrip("。") or "質問の件"
+        voice = await self._voice(about, text) if self.voice_enabled else None
+        message = self._compose(p, reminded, summary, original, unit, voice)
         if self.dry_run:
             log.info("[dry-run] リマインド (message %s): %s", p.message_id, message)
         else:
@@ -358,18 +383,45 @@ class Reminder:
         log.info("返信の判定 (message %s, 相手 %s): %s", p.message_id, target or "全体", verdict)
         return verdict
 
+    async def _voice(self, about: str, text: str) -> tuple[str, str] | None:
+        """返信待ちの件がしゃべる一言を nano に作らせる (使えない文面なら None → 定型文)."""
+        try:
+            # 笑いの質は nano では足りないため mini (リマインドは1日数件なので 6 RPM の枠でも足りる)
+            raw = await self.sarashina.chat(
+                [{"role": "system", "content": VOICE_PROMPT},
+                 {"role": "user", "content": f"件: {about}\n元の発言:\n{text[:400]}"}],
+                model=self.voice_model, max_completion_tokens=600, temperature=0.9,
+                response_format={"type": "json_object"},
+            )
+            data = json.loads(raw)
+            cands = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
+            best = data.get("best") if isinstance(data.get("best"), int) else 0
+        except Exception:
+            log.warning("リマインドの一言の生成に失敗しました", exc_info=True)
+            return None
+        # 審査で選ばれたものから順に、使える文面を探す
+        for c in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
+            intro, line = str(c.get("intro") or "").strip(), str(c.get("line") or "").strip().strip("「」")
+            if intro and line and len(intro) <= 25 and len(line) <= 90 and not VOICE_NG.search(intro + line):
+                return intro, line
+        log.info("リマインドの一言を使いませんでした: %s", cands)
+        return None
+
     def _compose(self, p: Pending, targets: list[int], summary: str, original: discord.Message,
-                 unit: list[discord.Message]) -> str:
+                 unit: list[discord.Message], voice: tuple[str, str] | None = None) -> str:
         hours = (time.time() - p.created_at) / 3600
         when = "昨日" if hours < 48 else f"{int(hours // 24)}日前"
         about = summary.strip().rstrip("。") or "質問"
         if about.endswith("件"):
             about = f"「{about}」"
-        if p.kind == "broadcast":
+        mentions = " ".join(f"<@{t}>" for t in targets if t)
+        if voice:
+            intro, line = voice
+            text = f"{mentions + ' さん、' if mentions else ''}{about}{intro}\n> 「{line}」"
+        elif p.kind == "broadcast":
             text = (f"{when}の{p.author_name}さんの呼びかけ ({about}) に、まだ誰からも返信がないみたいです。"
                     "見ていなかった人は確認してみてください 👀")
         else:
-            mentions = " ".join(f"<@{t}>" for t in targets)
             text = (f"{mentions} {when}の{p.author_name}さんからの{about}、まだ返信がないみたいです。"
                     "お手すきのときに確認してみてください 🙏")
         # 該当する発言を、検索・RAG の参考一覧と同じ形で添える

@@ -286,6 +286,7 @@ async def on_ready() -> None:
             tz=os.getenv("REMINDER_TIMEZONE", "Asia/Tokyo"),
             broadcast_enabled=os.getenv("REMINDER_BROADCAST", "true").lower() not in ("0", "false", "no"),
             dry_run=os.getenv("REMINDER_DRY_RUN", "false").lower() in ("1", "true", "yes"),
+            voice_enabled=os.getenv("REMINDER_VOICE", "true").lower() not in ("0", "false", "no"),
         )
         reminder.start()
         log.info("返信忘れのリマインドを開始しました (%s)", reminder.store.stats() or "記録なし")
