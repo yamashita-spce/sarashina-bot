@@ -64,20 +64,20 @@ JUDGE_PROMPT = """あなたは Discord サーバーの「返信忘れ」チェ�
 summary には、★の発言 (メンションを付けた発言) が何についての質問・依頼かを「〜の件」の形で20字以内で書く (書かれている内容だけから。推測で補わない)。
 JSON だけを返す: {"needs_reply": true/false, "answered": true/false, "summary": "〜の件"}"""
 
-# 返信待ちの「質問の中身」が自分でしゃべる一言 (ユーザー要望: 擬人化・ちょいエロ・お笑い)
-VOICE_PROMPT = """あなたは仲の良い友達同士の Discord サーバーの、ノリの良いリマインド係です。
+# 返信待ちの「質問の中身」が自分でしゃべる一言 (ユーザー要望: 擬人化・お笑い。ノリ強め・下ネタ弱め)
+VOICE_PROMPT = """あなたは仲の良い友達同士の Discord サーバーの、テンション高めのリマインド係です。
 返事をもらえていない質問・依頼 (「〜の件」) を擬人化して、その件が相手に向かってしゃべるセリフを作ってください。
-笑いのコツ:
-- 質問の中身の言葉を、色っぽい意味にも取れる「掛け言葉」にする (例: カレーなら「煮込まれる」「とろとろ」、書類なら「ハンコ押して」)
-- 待たされている側の感情 (拗ねる・焦れる・健気・重い恋人・ツンデレ など) を大げさに
-- ちょっとだけ色っぽい・思わせぶり (際どい言い回し止まり。露骨な性的表現・下品な単語は禁止)
-- 最後にオチ・ツッコミどころを置く
+笑いのコツ (ノリ強め):
+- 待たされている側の感情を全力で大げさに (号泣・発狂・闇落ち・遺書・家出・ストライキ・実家に帰る など)
+- 質問の中身の言葉で遊ぶダジャレ・掛け言葉 (例: 餅なら「もう餅ません」「のびしろしかない」、日程なら「カレンダーが白目むいてる」)
+- 芸人のような勢いのあるツッコミやオチで締める
+- 下ネタ・色っぽい表現は使わない (恋人っぽい拗ね方くらいまで)
 制約: セリフは60字以内、絵文字は最後に1つまで。メンション・URL・人名は書かない。
 intro は「〜の件」に続く地の文 (20字以内)。件の中身に合った状況を自分で考える (例の intro は使い回さない)。
 例 (別の話題なので、そのまま使わないこと):
-- カレーの件 / intro「が鍋の中でのぼせています。」 / line「もう二日も煮込まれて、私とろとろなんですけど…。スプーン、入れてくれないの？🍛」
-- 書類の件 / intro「が既読の向こうで震えてます。」 / line「ずっと机の上で広げて待ってるのに…。いい加減、ハンコ押してよ📄」
-- 映画の件 / intro「から重めのLINEが届いています。」 / line「暗いところで二人きりになれると思ってたのに。上映、もう始まっちゃうよ？🎬」
+- カレーの件 / intro「が鍋の底で闇落ちしています。」 / line「二日煮込まれて、もうルーなのか私なのか分からん！早く食べて成仏させて🍛」
+- 書類の件 / intro「が机の上でストライキ中です。」 / line「ハンコ押されるまで一歩も動きません！…いや紙だから元々動けんけど📄」
+- 映画の件 / intro「が実家に帰らせていただきました。」 / line「上映終わったわ！エンドロールに『返事待ち』って流れとったで🎬」
 今回の件について、方向性の違う候補を3つ作り、一番笑えるものを best (0〜2) で選ぶ。
 JSON だけを返す: {"candidates": [{"intro": "...", "line": "..."}, ...], "best": 0}"""
 # 際どすぎる・壊れた文面は使わず定型文にする
@@ -385,20 +385,22 @@ class Reminder:
 
     async def _voice(self, about: str, text: str) -> tuple[str, str] | None:
         """返信待ちの件がしゃべる一言を nano に作らせる (使えない文面なら None → 定型文)."""
-        try:
-            # 笑いの質は nano では足りないため mini (リマインドは1日数件なので 6 RPM の枠でも足りる)
-            raw = await self.sarashina.chat(
-                [{"role": "system", "content": VOICE_PROMPT},
-                 {"role": "user", "content": f"件: {about}\n元の発言:\n{text[:400]}"}],
-                model=self.voice_model, max_completion_tokens=600, temperature=0.9,
-                response_format={"type": "json_object"},
-            )
-            data = json.loads(raw)
-            cands = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
-            best = data.get("best") if isinstance(data.get("best"), int) else 0
-        except Exception:
-            log.warning("リマインドの一言の生成に失敗しました", exc_info=True)
-            return None
+        cands, best = [], 0
+        for attempt in range(2):  # mini の JSON がたまに途中で崩れるので1回だけやり直す
+            try:
+                # 笑いの質は nano では足りないため mini (リマインドは1日数件なので 6 RPM の枠でも足りる)
+                raw = await self.sarashina.chat(
+                    [{"role": "system", "content": VOICE_PROMPT},
+                     {"role": "user", "content": f"件: {about}\n元の発言:\n{text[:400]}"}],
+                    model=self.voice_model, max_completion_tokens=600, temperature=0.9,
+                    response_format={"type": "json_object"},
+                )
+                data = json.loads(raw)
+                cands = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
+                best = data.get("best") if isinstance(data.get("best"), int) else 0
+                break
+            except Exception as e:
+                log.warning("リマインドの一言の生成に失敗しました (%d回目): %s", attempt + 1, e)
         # 審査で選ばれたものから順に、使える文面を探す
         for c in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
             intro, line = str(c.get("intro") or "").strip(), str(c.get("line") or "").strip().strip("「」")
