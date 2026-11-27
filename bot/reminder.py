@@ -64,22 +64,25 @@ JUDGE_PROMPT = """あなたは Discord サーバーの「返信忘れ」チェ�
 summary には、★の発言 (メンションを付けた発言) が何についての質問・依頼かを「〜の件」の形で20字以内で書く (書かれている内容だけから。推測で補わない)。
 JSON だけを返す: {"needs_reply": true/false, "answered": true/false, "summary": "〜の件"}"""
 
-# 返信待ちの「質問の中身」が自分でしゃべる一言 (ユーザー要望: 擬人化・お笑い。ノリ強め・下ネタ弱め)
-VOICE_PROMPT = """あなたは仲の良い友達同士の Discord サーバーの、テンション高めのリマインド係です。
-返事をもらえていない質問・依頼 (「〜の件」) を擬人化して、その件が相手に向かってしゃべるセリフを作ってください。
-笑いのコツ (ノリ強め):
-- 待たされている側の感情を全力で大げさに (号泣・発狂・闇落ち・遺書・家出・ストライキ・実家に帰る など)
-- 質問の中身の言葉で遊ぶダジャレ・掛け言葉 (例: 餅なら「もう餅ません」「のびしろしかない」、日程なら「カレンダーが白目むいてる」)
-- 芸人のような勢いのあるツッコミやオチで締める
-- 下ネタ・色っぽい表現は使わない (恋人っぽい拗ね方くらいまで)
-制約: セリフは60字以内、絵文字は最後に1つまで。メンション・URL・人名は書かない。
-intro は「〜の件」に続く地の文 (20字以内)。件の中身に合った状況を自分で考える (例の intro は使い回さない)。
+# リマインドは「Discord チャンネルを擬人化した Bot」がしゃべる (ユーザー要望: チャットが送られるほど
+# チャンネル (= Bot) の作業量が増えて大変、という設定で面白く)
+VOICE_PROMPT = """あなたは Discord サーバーのチャンネル「#{channel}」そのものを擬人化したキャラクターです。
+チャットが送られてくるたびに、あなたはそれを全部受け止めて運んで保管しなければならず、作業量が増えて大変です。
+今、あなたの中に「返事をもらえていない質問・依頼」がずっと置きっぱなしになっています。
+その質問の相手 (未返信の人) に、チャンネルとして早く返事をしてくれと頼むセリフを作ってください。
+笑いのコツ:
+- チャンネルの苦労を大げさに (毎回違うネタで): あれから○件もチャットが流れてきた / 通知の仕分けで残業 / 未読を抱えて寝不足 /
+  スクロールの奥で質問が埃をかぶってる / 返事が来ないと閉店できない / 有給が取れない / 労基に駆け込む寸前 など
+- 与えられた数字 (経過時間・その後に流れてきたチャット数) を具体的に使う。チャット数が0件なら件数には触れず「静まり返った中でひとり抱えている」ネタにする
+- 質問の中身にちなんだボケ・ダジャレを1つ入れる
+- 働きすぎの社会人・ブラック企業・限界バイトのような愚痴の口調。最後にツッコミかオチ
+- 下ネタは使わない
+制約: 80字以内、絵文字は最後に1つまで。メンション・URL・人名は書かない。
 例 (別の話題なので、そのまま使わないこと):
-- カレーの件 / intro「が鍋の底で闇落ちしています。」 / line「二日煮込まれて、もうルーなのか私なのか分からん！早く食べて成仏させて🍛」
-- 書類の件 / intro「が机の上でストライキ中です。」 / line「ハンコ押されるまで一歩も動きません！…いや紙だから元々動けんけど📄」
-- 映画の件 / intro「が実家に帰らせていただきました。」 / line「上映終わったわ！エンドロールに『返事待ち』って流れとったで🎬」
-今回の件について、方向性の違う候補を3つ作り、一番笑えるものを best (0〜2) で選ぶ。
-JSON だけを返す: {"candidates": [{"intro": "...", "line": "..."}, ...], "best": 0}"""
+- カレーの件 / 38件流れてきた → 「あれから38件のチャットをさばいたけど、カレーの件だけ鍋ごと残ってる。私の中、もうスパイス臭いんだけど🍛」
+- 書類の件 / 12件 → 「書類の件をずっと抱えたまま12件残業したわ。返事くれたら私も定時で上がれるんで、ハンコ代わりに一言ください📄」
+方向性の違う候補を3つ作り、一番笑えるものを best (0〜2) で選ぶ。
+JSON だけを返す: {{"candidates": ["セリフ", "セリフ", "セリフ"], "best": 0}}"""
 # 際どすぎる・壊れた文面は使わず定型文にする
 VOICE_NG = re.compile(r"https?://|<@|@|セックス|エッチ|ちんこ|ちんぽ|まんこ|おっぱい|乳首|射精|挿入|勃起|フェラ|オナ|性器|陰|全裸|レイプ|犯")
 
@@ -199,7 +202,7 @@ class Reminder:
         self.tz = ZoneInfo(tz)
         self.broadcast_enabled = broadcast_enabled
         self.exclude_ids = exclude_ids or set()
-        self.voice_enabled = voice_enabled  # 件を擬人化した一言を添える (false なら定型文)
+        self.voice_enabled = voice_enabled  # チャンネルを擬人化したセリフにする (false なら定型文)
         self.voice_model = voice_model  # None なら Sarashina クライアントの既定 (mini)
         self.dry_run = dry_run  # true ならリマインドを送らずログに出すだけ
         self._task: asyncio.Task | None = None
@@ -339,7 +342,13 @@ class Reminder:
 
         # 4. リマインドを送る (元の発言への返信。メンションは返信待ちの相手だけ)
         about = summary.strip().rstrip("。") or "質問の件"
-        voice = await self._voice(about, text) if self.voice_enabled else None
+        voice = None
+        if self.voice_enabled:
+            flowed = sum(1 for m in later if not m.author.bot) + len(thread)
+            names = {m.author.display_name for m in unit} | {u.display_name for u in original.mentions}
+            names |= {n[:2] for n in names if len(n) >= 3 and not n[:2].isascii()}  # 「馬酔木さん」のような略し方も
+            voice = await self._voice(about, text, getattr(channel, "name", "このチャンネル"),
+                                      (time.time() - p.created_at) / 3600, flowed, sorted(names))
         message = self._compose(p, reminded, summary, original, unit, voice)
         if self.dry_run:
             log.info("[dry-run] リマインド (message %s): %s", p.message_id, message)
@@ -383,34 +392,37 @@ class Reminder:
         log.info("返信の判定 (message %s, 相手 %s): %s", p.message_id, target or "全体", verdict)
         return verdict
 
-    async def _voice(self, about: str, text: str) -> tuple[str, str] | None:
-        """返信待ちの件がしゃべる一言を nano に作らせる (使えない文面なら None → 定型文)."""
+    async def _voice(self, about: str, text: str, channel: str, hours: float, flowed: int,
+                     names: list[str] = ()) -> str | None:
+        """チャンネル (を擬人化した Bot) のセリフを mini に作らせる (使えない文面なら None → 定型文)."""
         cands, best = [], 0
+        info = (f"件: {about}\n元の発言:\n{text[:400]}\n\n経過時間: 約{int(hours)}時間\n"
+                f"その後このチャンネルに流れてきたチャット: {flowed}件")
         for attempt in range(2):  # mini の JSON がたまに途中で崩れるので1回だけやり直す
             try:
                 # 笑いの質は nano では足りないため mini (リマインドは1日数件なので 6 RPM の枠でも足りる)
                 raw = await self.sarashina.chat(
-                    [{"role": "system", "content": VOICE_PROMPT},
-                     {"role": "user", "content": f"件: {about}\n元の発言:\n{text[:400]}"}],
+                    [{"role": "system", "content": VOICE_PROMPT.format(channel=channel)},
+                     {"role": "user", "content": info}],
                     model=self.voice_model, max_completion_tokens=600, temperature=0.9,
                     response_format={"type": "json_object"},
                 )
                 data = json.loads(raw)
-                cands = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
+                cands = [str(c).strip().strip("「」") for c in data.get("candidates") or [] if isinstance(c, str)]
                 best = data.get("best") if isinstance(data.get("best"), int) else 0
                 break
             except Exception as e:
-                log.warning("リマインドの一言の生成に失敗しました (%d回目): %s", attempt + 1, e)
+                log.warning("リマインドのセリフの生成に失敗しました (%d回目): %s", attempt + 1, e)
         # 審査で選ばれたものから順に、使える文面を探す
-        for c in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
-            intro, line = str(c.get("intro") or "").strip(), str(c.get("line") or "").strip().strip("「」")
-            if intro and line and len(intro) <= 25 and len(line) <= 90 and not VOICE_NG.search(intro + line):
-                return intro, line
-        log.info("リマインドの一言を使いませんでした: %s", cands)
+        for line in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
+            # 人名は書かせない指示を守らないことがあるので、関係者の名前を含むものは使わない
+            if line and len(line) <= 110 and not VOICE_NG.search(line) and not any(n and n in line for n in names):
+                return line
+        log.info("リマインドのセリフを使いませんでした: %s", cands)
         return None
 
     def _compose(self, p: Pending, targets: list[int], summary: str, original: discord.Message,
-                 unit: list[discord.Message], voice: tuple[str, str] | None = None) -> str:
+                 unit: list[discord.Message], voice: str | None = None) -> str:
         hours = (time.time() - p.created_at) / 3600
         when = "昨日" if hours < 48 else f"{int(hours // 24)}日前"
         about = summary.strip().rstrip("。") or "質問"
@@ -418,8 +430,8 @@ class Reminder:
             about = f"「{about}」"
         mentions = " ".join(f"<@{t}>" for t in targets if t)
         if voice:
-            intro, line = voice
-            text = f"{mentions + ' さん、' if mentions else ''}{about}{intro}\n> 「{line}」"
+            channel = getattr(original.channel, "name", "このチャンネル")
+            text = f"{mentions + ' ' if mentions else ''}{voice}\n-# ── #{channel} より"
         elif p.kind == "broadcast":
             text = (f"{when}の{p.author_name}さんの呼びかけ ({about}) に、まだ誰からも返信がないみたいです。"
                     "見ていなかった人は確認してみてください 👀")
