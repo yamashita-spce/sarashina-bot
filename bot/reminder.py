@@ -315,7 +315,7 @@ class Reminder:
             return None
 
         # 4. リマインドを送る (元の発言への返信。メンションは返信待ちの相手だけ)
-        message = self._compose(p, reminded, summary, original.jump_url)
+        message = self._compose(p, reminded, summary, original, unit)
         if self.dry_run:
             log.info("[dry-run] リマインド (message %s): %s", p.message_id, message)
         else:
@@ -358,15 +358,25 @@ class Reminder:
         log.info("返信の判定 (message %s, 相手 %s): %s", p.message_id, target or "全体", verdict)
         return verdict
 
-    def _compose(self, p: Pending, targets: list[int], summary: str, url: str) -> str:
+    def _compose(self, p: Pending, targets: list[int], summary: str, original: discord.Message,
+                 unit: list[discord.Message]) -> str:
         hours = (time.time() - p.created_at) / 3600
         when = "昨日" if hours < 48 else f"{int(hours // 24)}日前"
         about = summary.strip().rstrip("。") or "質問"
         if about.endswith("件"):
             about = f"「{about}」"
         if p.kind == "broadcast":
-            return (f"{when}の{p.author_name}さんの呼びかけ ({about}) に、まだ誰からも返信がないみたいです。"
-                    f"見ていなかった人は確認してみてください 👀\n-# 元の発言: {url}")
-        mentions = " ".join(f"<@{t}>" for t in targets)
-        return (f"{mentions} {when}の{p.author_name}さんからの{about}、まだ返信がないみたいです。"
-                f"お手すきのときに確認してみてください 🙏\n-# 元の発言: {url}")
+            text = (f"{when}の{p.author_name}さんの呼びかけ ({about}) に、まだ誰からも返信がないみたいです。"
+                    "見ていなかった人は確認してみてください 👀")
+        else:
+            mentions = " ".join(f"<@{t}>" for t in targets)
+            text = (f"{mentions} {when}の{p.author_name}さんからの{about}、まだ返信がないみたいです。"
+                    "お手すきのときに確認してみてください 🙏")
+        # 該当する発言を、検索・RAG の参考一覧と同じ形で添える
+        snippet = re.sub(r"\s+", " ", MENTION_OR_URL.sub("", original.content)).strip()
+        if not snippet:  # メンションだけの発言は、続けて書いた発言の内容を見せる
+            snippet = re.sub(r"\s+", " ", " ".join(MENTION_OR_URL.sub("", m.content) for m in unit)).strip()
+        snippet = snippet[:40] + "…" if len(snippet) > 40 else snippet
+        stamp = original.created_at.astimezone(self.tz).strftime("%Y/%m/%d %H:%M")
+        ref = f"-# [1] <#{original.channel.id}> {stamp} {p.author_name}「{snippet}」[→ 移動]({original.jump_url})"
+        return f"{text}\n\n-# 該当する発言\n{ref}"
