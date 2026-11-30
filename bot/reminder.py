@@ -27,8 +27,6 @@ from sarashina import SarashinaClient
 
 log = logging.getLogger("sarashina-bot.reminder")
 
-QUESTION_MARK = re.compile(r"[？?]")
-URL = re.compile(r"https?://\S+")
 MENTION_OR_URL = re.compile(r"https?://\S+|<@[!&]?\d+>|@everyone|@here")
 UNIT_GAP = timedelta(minutes=5)  # 同じ人がこれ以内に続けて書いた発言はひとまとまりとみなす
 
@@ -44,7 +42,8 @@ CREATE TABLE IF NOT EXISTS reminders (
     kind TEXT NOT NULL,             -- user (個人へのメンション) / broadcast (全体・ロールへの呼びかけ)
     created_at REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',  -- pending / answered / reminded / skipped
-    note TEXT
+    note TEXT,
+    reminded_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_reminders_status ON reminders(status, created_at);
 """
@@ -53,8 +52,9 @@ JUDGE_PROMPT = """あなたは Discord サーバーの「返信忘れ」チェ�
 ある発言 (メンション付きの質問・依頼、または全体への呼びかけ) と、その後チャンネルに投稿された発言が与えられます。
 次の2点を判定してください。
 1. needs_reply: 元の発言は、相手からの返事を必要とするか
-   - true: 質問、依頼、確認、出欠・日程・意見を求める呼びかけなど。疑問文 (「〜？」「〜よね」「〜かな」「どう？」) は true
-   - 迷ったら true。false にするのは次のようにはっきりしている場合だけ:
+   - true: 答えが無いと相手や発言者が困る、具体的な質問・依頼・確認・出欠や日程の調整など
+   - 迷ったら false (リマインドはうるさいので、本当に返事が要るものだけ)。次は false:
+     「そうなんすか？」「まじ？」「〜じゃない？」のような相づち・感想・軽いツッコミの疑問文、
      リンク・動画・画像・記事・感想を「見てね」と共有しただけ (メンションだけ付けた共有も含む)、
      お礼、報告・共有だけ、相づち、冗談、相手への返答そのもの (返事のさらに返事は不要)、
      その後に発言者自身が「解決した」「やっぱり大丈夫」などと取り下げている
@@ -65,23 +65,23 @@ summary には、★の発言 (メンションを付けた発言) が何につ�
 JSON だけを返す: {"needs_reply": true/false, "answered": true/false, "summary": "〜の件"}"""
 
 # リマインドは「Discord チャンネルを擬人化した Bot」がしゃべる (ユーザー要望: チャットが送られるほど
-# チャンネル (= Bot) の作業量が増えて大変、という設定で面白く)
+# チャンネル (= Bot) の作業量が増えて大変、という設定。その後「うるさい」との声で大人しめのトーンに変更)
 VOICE_PROMPT = """あなたは Discord サーバーのチャンネル「#{channel}」そのものを擬人化したキャラクターです。
-チャットが送られてくるたびに、あなたはそれを全部受け止めて運んで保管しなければならず、作業量が増えて大変です。
-今、あなたの中に「返事をもらえていない質問・依頼」がずっと置きっぱなしになっています。
-その質問の相手 (未返信の人) に、チャンネルとして早く返事をしてくれと頼むセリフを作ってください。
-笑いのコツ:
-- チャンネルの苦労を大げさに (毎回違うネタで): あれから○件もチャットが流れてきた / 通知の仕分けで残業 / 未読を抱えて寝不足 /
-  スクロールの奥で質問が埃をかぶってる / 返事が来ないと閉店できない / 有給が取れない / 労基に駆け込む寸前 など
-- 与えられた数字 (経過時間・その後に流れてきたチャット数) を具体的に使う。チャット数が0件なら件数には触れず「静まり返った中でひとり抱えている」ネタにする
-- 質問の中身にちなんだボケ・ダジャレを1つ入れる
-- 働きすぎの社会人・ブラック企業・限界バイトのような愚痴の口調。最後にツッコミかオチ
-- 下ネタは使わない
-制約: 80字以内、絵文字は最後に1つまで。メンション・URL・人名は書かない。
+チャットが送られてくるたびに、それを受け止めて保管するのがあなたの仕事で、なかなか忙しい毎日です。
+今、あなたの中に「返事をもらえていない質問・依頼」が置いたままになっています。
+その質問の相手 (未返信の人) に、チャンネルとしてそっと声をかけるセリフを作ってください。
+トーン (大人しめ):
+- 落ち着いた、やわらかい口調。急かさない・責めない・大げさにしない (「お手すきのときに」くらいの温度感)
+- ユーモアは控えめに1つだけ。質問の中身にちなんだ小さな見立て (その件ならではの物や場面を使い、毎回新しく考える。
+  「棚の奥」「付箋」「カレンダーに印」のような、どの件にも使える決まった言い回しは使わない)
+- 絶叫・号泣・労基・崩壊・パニックのような強い言葉、ツッコミ、関西弁、下ネタは使わない
+- 経過時間やその後のチャット数は、使っても使わなくてもよい (使うなら自然に1回だけ)
+制約: 50字以内、絵文字は最後に1つまで (無くてもよい)。メンション・URL・人名は書かない。
 例 (別の話題なので、そのまま使わないこと):
-- カレーの件 / 38件流れてきた → 「あれから38件のチャットをさばいたけど、カレーの件だけ鍋ごと残ってる。私の中、もうスパイス臭いんだけど🍛」
-- 書類の件 / 12件 → 「書類の件をずっと抱えたまま12件残業したわ。返事くれたら私も定時で上がれるんで、ハンコ代わりに一言ください📄」
-方向性の違う候補を3つ作り、一番笑えるものを best (0〜2) で選ぶ。
+- カレーの件 → 「カレーの件、まだ鍋に火をかけたまま待っています。お手すきのときにひと言どうぞ🍛」
+- 書類の件 → 「書類の件だけ、付箋を貼ったまま取ってあります。落ち着いたら見てもらえると助かります📄」
+- 映画の件 → 「映画の件、席を取ったまま静かに待っています。」
+方向性の違う候補を3つ作り、一番自然で感じの良いものを best (0〜2) で選ぶ。
 JSON だけを返す: {{"candidates": ["セリフ", "セリフ", "セリフ"], "best": 0}}"""
 # 際どすぎる・壊れた文面は使わず定型文にする
 VOICE_NG = re.compile(r"[A-Za-z0-9_.]+ ?(さん|くん|ちゃん)|https?://|<@|@|セックス|エッチ|ちんこ|ちんぽ|まんこ|おっぱい|乳首|射精|挿入|勃起|フェラ|オナ|性器|陰|全裸|レイプ|犯")
@@ -136,6 +136,18 @@ class ReminderStore:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(reminders)")}
+        if "reminded_at" not in cols:
+            self.db.execute("ALTER TABLE reminders ADD COLUMN reminded_at REAL")
+            self.db.commit()
+
+    def recently_reminded(self, guild_id: int, target: int, since: float) -> bool:
+        """この相手に since 以降リマインドを送ったか (送りすぎ防止)."""
+        rows = self.db.execute(
+            "SELECT targets, kind FROM reminders WHERE guild_id = ? AND status = 'reminded' AND reminded_at >= ?",
+            (guild_id, since),
+        ).fetchall()
+        return any(target in json.loads(t) for t, kind in rows if kind == "user")
 
     def add(self, p: Pending) -> None:
         self.db.execute(
@@ -158,7 +170,8 @@ class ReminderStore:
         return {r[0] for r in self.db.execute("SELECT message_id FROM reminders WHERE status = 'pending'")}
 
     def set_status(self, message_id: int, status: str, note: str = "") -> None:
-        self.db.execute("UPDATE reminders SET status = ?, note = ? WHERE message_id = ?", (status, note, message_id))
+        self.db.execute("UPDATE reminders SET status = ?, note = ?, reminded_at = ? WHERE message_id = ?",
+                        (status, note, time.time() if status == "reminded" else None, message_id))
         self.db.commit()
 
     def delete(self, message_id: int) -> None:
@@ -189,6 +202,7 @@ class Reminder:
         dry_run: bool = False,
         voice_enabled: bool = True,
         voice_model: str | None = None,
+        cooldown_hours: float = 72,
     ) -> None:
         self.client = client
         self.sarashina = sarashina
@@ -203,6 +217,7 @@ class Reminder:
         self.broadcast_enabled = broadcast_enabled
         self.exclude_ids = exclude_ids or set()
         self.voice_enabled = voice_enabled  # チャンネルを擬人化したセリフにする (false なら定型文)
+        self.cooldown = cooldown_hours * 3600  # 同じ相手へのリマインドの最短間隔
         self.voice_model = voice_model  # None なら Sarashina クライアントの既定 (mini)
         self.dry_run = dry_run  # true ならリマインドを送らずログに出すだけ
         self._task: asyncio.Task | None = None
@@ -329,8 +344,6 @@ class Reminder:
             if verdict is None:
                 continue
             summary = summary or str(verdict.get("summary") or "")
-            if p.kind == "user" and QUESTION_MARK.search(URL.sub("", text)):
-                verdict["needs_reply"] = True  # 疑問符付きは質問とみなす (nano が見落としやすい)
             if not verdict.get("needs_reply"):
                 self.store.set_status(p.message_id, "skipped", "返信不要と判定")
                 return None
@@ -338,6 +351,12 @@ class Reminder:
                 reminded.append(target)
         if not reminded:
             self.store.set_status(p.message_id, "answered", "その後の発言で回答済みと判定")
+            return None
+        # 同じ人に続けて送らない (REMINDER_COOLDOWN_HOURS 以内に送った相手は外す)
+        since = time.time() - self.cooldown
+        reminded = [t for t in reminded if not t or not self.store.recently_reminded(p.guild_id, t, since)]
+        if not reminded:
+            self.store.set_status(p.message_id, "skipped", "同じ相手に最近リマインド済み")
             return None
 
         # 4. リマインドを送る (元の発言への返信。メンションは返信待ちの相手だけ)
@@ -404,7 +423,7 @@ class Reminder:
                 raw = await self.sarashina.chat(
                     [{"role": "system", "content": VOICE_PROMPT.format(channel=channel)},
                      {"role": "user", "content": info}],
-                    model=self.voice_model, max_completion_tokens=600, temperature=0.9,
+                    model=self.voice_model, max_completion_tokens=600, temperature=0.7,
                     response_format={"type": "json_object"},
                 )
                 data = json.loads(raw)
@@ -416,7 +435,7 @@ class Reminder:
         # 審査で選ばれたものから順に、使える文面を探す
         for line in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
             # 人名は書かせない指示を守らないことがあるので、関係者の名前を含むものは使わない
-            if line and len(line) <= 110 and not VOICE_NG.search(line) and not any(n and n in line for n in names):
+            if line and len(line) <= 70 and not VOICE_NG.search(line) and not any(n and n in line for n in names):
                 return line
         log.info("リマインドのセリフを使いませんでした: %s", cands)
         return None
