@@ -16,14 +16,25 @@ API_URL = f"{BASE_URL}/chat/completions"
 EMBED_MODEL = "sarashina3-embedding"
 RERANK_MODEL = "sarashina3-rerank"
 
-# 無償ベータのモデル別レート制限 (requests/min)
+# モデル別レート制限 (requests/min)。sarashina3-mini は 2026/12 に提供終了し、
+# 後継の思考モデル sarashina3.2-mini-thinking (30 RPM) に置き換わった
 DEFAULT_RPM = {
+    "sarashina3.2-mini-thinking": 30,
     "sarashina3-mini": 6,
     "sarashina3-nano": 60,
     "sarashina3-guard": 6,
     EMBED_MODEL: 60,
     RERANK_MODEL: 60,
 }
+
+
+# 思考モデルは思考のトークンも max_completion_tokens に含まれるため、回答分に上乗せする
+THINKING_HEADROOM = 4000
+THINKING_MAX_TOKENS = 32768
+
+
+def is_thinking(model: str) -> bool:
+    return "thinking" in model
 
 
 class SarashinaError(Exception):
@@ -88,12 +99,14 @@ class SarashinaClient:
     def __init__(
         self,
         api_key: str,
-        model: str = "sarashina3-mini",
+        model: str = "sarashina3.2-mini-thinking",
         max_completion_tokens: int = 2000,
         temperature: float = 0.7,
         rpm: dict[str, int] | None = None,
+        reasoning_effort: str | None = "low",
     ) -> None:
         self.api_key = api_key
+        self.reasoning_effort = reasoning_effort
         self.model = model
         self.max_completion_tokens = max_completion_tokens
         self.temperature = temperature
@@ -130,12 +143,18 @@ class SarashinaClient:
         response_format: dict | None = None,
     ) -> dict:
         # 注意: Sarashina API は未定義フィールド (max_tokens, logprobs, stream_options 等) を 400 で拒否する
+        tokens = max_completion_tokens or self.max_completion_tokens
         payload = {
             "model": model,
             "messages": messages,
-            "max_completion_tokens": max_completion_tokens or self.max_completion_tokens,
+            "max_completion_tokens": tokens,
             "temperature": self.temperature if temperature is None else temperature,
         }
+        if is_thinking(model):
+            # 呼び出し側の上限は回答の長さのつもりで書いているので、思考の分を足す (足さないと思考途中で切れる)
+            payload["max_completion_tokens"] = min(tokens + THINKING_HEADROOM, THINKING_MAX_TOKENS)
+            if self.reasoning_effort:
+                payload["reasoning_effort"] = self.reasoning_effort
         if stream:
             payload["stream"] = True
         if response_format:
@@ -162,8 +181,12 @@ class SarashinaClient:
             text = await resp.text()
             resp.release()
             if resp.status == 429 and attempt < retries:
-                # Retry-After ヘッダーが無いので次の1分枠まで待つ
-                await asyncio.sleep(60)
+                # Retry-After (次の1分枠までの秒数) があれば従う。無ければ1分待つ
+                try:
+                    wait = int(resp.headers.get("Retry-After") or 60)
+                except ValueError:
+                    wait = 60
+                await asyncio.sleep(min(max(wait, 1), 60))
                 continue
             if resp.status >= 500 and attempt < retries:
                 await asyncio.sleep(5)

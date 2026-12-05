@@ -7,7 +7,7 @@ Discord の指定チャンネルの投稿に、国産LLM Sarashina (SB Intuition
 
 ## 構成
 - `bot/main.py` — discord.py Client。`on_message` で対象チャンネル/スレッドを判定し、文脈・履歴を組み立てて回答。起動時 `cleanup_leftover_thinking` で残骸を片付ける
-- `bot/sarashina.py` — aiohttp ベースの API クライアント `SarashinaClient`（`chat` / `chat_stream`, `model=` で呼び分け）と、予約制の `RateLimiter`（モデルごとに独立。`reserve()` が送信可能時刻を返し、`chat(slot=...)` でその時刻に送る）
+- `bot/sarashina.py` — aiohttp ベースの API クライアント `SarashinaClient`（`chat` / `chat_stream`, `model=` で呼び分け。思考モデルには `reasoning_effort` と思考分のトークン上乗せを自動で付ける）と、予約制の `RateLimiter`（モデルごとに独立。`reserve()` が送信可能時刻を返し、`chat(slot=...)` でその時刻に送る）
 - `bot/context.py` — `ContextManager`。チャンネル/スレッドごとに「要約＋最終取り込みメッセージID＋直近の生発言」をメモリ保持し、質問時に新着分だけを nano で差分要約 → `build_context_block` でシステムプロンプトに付加。Bot のステータス行（スピナーで始まる）は除外
 - `bot/thinking.py` — 思考プロンプト（初回/見直し/回答設計）、`ThinkingView`（思考メモの保持と、段階 `PHASES`・スピナー・進捗バーのステータス描画）、`Animator`（バックグラウンドタスクで `STREAM_EDIT_INTERVAL` ごとにステータスを再描画）、`ThrottledEditor`
 - `bot/search.py` — `Searcher`。`route()`(nano で検索判定＋条件抽出, JSON mode) → `search()`(embedding ベクトル検索＋LIKE キーワード検索 → rerank → nano 関連判定で会話と中心発言を選ぶ。期間指定で0件なら期間なしで再検索) → `format_locate()`(リンク付き一覧) / `summarize()`(mini で要約、`[n]` を jump_url リンクに変換)。`allowed_channels()` で質問者が見えるチャンネルに限定
@@ -22,7 +22,8 @@ Discord の指定チャンネルの投稿に、国産LLM Sarashina (SB Intuition
 - **返信忘れのリマインド**（ユーザー要望: メンションで質問・全体に呼びかけて1日返信が無ければ、その人にメンションしてリマインド）: 元の発言への返信で、末尾に検索・RAG の参考一覧と同じ形（`-# 該当する発言` + `[1] #ch 日時 名前「本文」[→ 移動]`）で元の発言へのリンクを付けて（ユーザー要望）、返信していない相手だけにメンション。全体呼びかけは全員へのメンションはしない。1回だけ・深夜は送らない・72時間超は送らない
   - 文面（ユーザー要望: 面白みが欲しい→「質問の中身がしゃべる」擬人化＋お笑い。その後「ノリ強め・下ネタ弱め」に路線変更: 大げさな感情（闇落ち・ストライキ・家出）＋ダジャレ＋ツッコミ、色っぽい表現は使わない）。JSON が崩れたら1回やり直す: さらに路線変更して現在は「Bot = Discord チャンネルを擬人化したもの。チャットが送られるほど作業量が増えて大変」という設定で、チャンネルが未返信の相手にぼやく（`VOICE_PROMPT` に経過時間・その後のチャット数を渡す。署名 `-# ── #チャンネル より`。関係者の名前を書いてしまう候補は弾く。英字ハンドル＋さん（例「makko さん」）も `VOICE_NG` で弾く）。実際の質問10件で試し、4文字以上の言い回しが3回以上重なることは無かった（ネタの使い回しなし）。nano では例文の丸写し・intro の使い回し・JSON 崩れが多く面白くなかったので **mini** を使う（リマインドは1日数件なので 6 RPM でも問題ない）。1回で候補3つ＋best を出させる。`VOICE_NG`（露骨な単語・URL・メンション）や長さで弾き、ダメなら定型文
   - **大人しめに変更**（ユーザー指摘: 催促通知がうるさい・トーンも）: 3日で3件送り、同じ人に同じ話題で40分差の2通・「そうなんすか？」への送信があった → 疑問符で質問扱いにする上書きを廃止し `JUDGE_PROMPT` を「迷ったら false・相づちの疑問文は false」に、同じ相手へは `REMINDER_COOLDOWN_HOURS`(72) に1回（`ReminderStore.recently_reminded`, `reminded_at` 列）。文面は落ち着いた口調・控えめなユーモア1つ・50字程度。例文の言い回し（「棚の奥にそっと」等）を丸写しするので、決まった言い回しを使わず件の中身から見立てを作るよう指示
-  - **腹たつ口調に変更**（ユーザー要望: いっそ腹たつ感じに）: 頻度の絞り込み（厳しめ判定・72時間クールダウン）はそのまま、文面だけ嫌味・皮肉・煽り（丁寧語で上から目線）に。いじるのは返信していないことだけで、人格・見た目の悪口・暴言・下ネタは禁止（`VOICE_NG` に暴言語も追加）。カタカナ名＋さん（例「マサナオさん」）が出たので `VOICE_NG` で弾く。「その間に◯件も…」をプロンプト例に入れたら10件中5件が同じ言い回しになったので、経過時間・チャット数は数字自体がネタになる時だけ使わせる
+  - **「お前何言ってんの？」口調に変更**（ユーザー要望: まじでお前何言ってんの？みたいな返答に）: タメ口で心底あきれたツッコミ（「は？」「いやいや」「まじで」「お前」）。ツッコむのは返信していないことだけ・暴言/人格否定/下ネタ禁止は継続。最初は10件中7件が「は？〜、まだ返してないの？」の型になったので、型にはめず書き出しを毎回変え、件の中身へのツッコミ一発で未返信だと伝えるよう指示 → 重なりは「してんの」程度に
+  - （以前）**腹たつ口調に変更**（ユーザー要望: いっそ腹たつ感じに）: 頻度の絞り込み（厳しめ判定・72時間クールダウン）はそのまま、文面だけ嫌味・皮肉・煽り（丁寧語で上から目線）に。いじるのは返信していないことだけで、人格・見た目の悪口・暴言・下ネタは禁止（`VOICE_NG` に暴言語も追加）。カタカナ名＋さん（例「マサナオさん」）が出たので `VOICE_NG` で弾く。「その間に◯件も…」をプロンプト例に入れたら10件中5件が同じ言い回しになったので、経過時間・チャット数は数字自体がネタになる時だけ使わせる
   - 実データで検証した設計判断: 多くのメンションは「リンク共有＋`@名前`」の見てね型で、単独の発言だけ見ると誤検知が多い（42件中11件が誤検知）→ 同じ人が前後5分に続けて書いた発言をまとめて判定、リンク・メンションだけは不要、共有・報告は不要とプロンプトで明示。nano は疑問文を「不要」にしがちなので、URL を除いて疑問符があれば質問とみなす。返信マークは同じまとまりの別の発言に付くこともあるので、まとまり全体で見る。改善後は42件中1件（実際の返信漏れ）だけがリマインド対象
 - **速さより回答の質を優先**（レート制限を考慮しつつ遅くなってもよい）→ 思考 on、`check_and_revise`（nano が「まず自分で解いて比較」→重大な問題だけ mini が1回書き直す）
 - **thinking の UX はパーソナライズ**: `make_plan`（nano, `PLAN_LABELS_PROMPT`）で質問ごとに4段階（gather/think/verify/write）の具体的ラベルを作り、`ThinkingView` が質問者名・topic・段階の進み具合・見つかった会話のメモ（`note()`）と一緒に表示。フェーズ→段階の対応は `PHASE_STAGE`
@@ -85,8 +86,9 @@ Discord の指定チャンネルの投稿に、国産LLM Sarashina (SB Intuition
 - エンドポイント: `POST https://api.sarashina.ai/v1/chat/completions`（Bearer 認証）
 - OpenAI とほぼ同形式だが、**ドキュメントに無いフィールドは 400**（`max_tokens` は不可 → `max_completion_tokens` を使う。`logprobs`, `stream_options` も不可）
 - `max_completion_tokens` の上限は 8000
-- 無償ベータのレート制限: mini/guard/translate = 6 RPM、nano/embedding/rerank = 60 RPM。429 に `Retry-After` は無い
-- 長考（reasoning）モデルは無い。mini の方が nano より明確に賢い（AIME 2025: 0.60 vs 0.38）
+- **`sarashina3-mini` は 2026/12 に提供終了**（`is not allowed for model` の 400）。後継は思考モデル `sarashina3.2-mini-thinking`（30 RPM, `reasoning_effort` = low/medium/high, `max_completion_tokens` 上限 32768）。思考のトークンも上限に含まれ、小さい上限だと思考途中で切れるので `_payload` が `THINKING_HEADROOM`(4000) を上乗せ（呼び出し側の上限は回答の長さのつもりのまま）。`SARASHINA_REASONING_EFFORT` 既定 low
+- レート制限: mini-thinking/translate/asr = 30 RPM、nano/embedding/rerank = 60 RPM、guard/tts = 6 RPM。429 に `Retry-After`（秒）が付くようになったので従う
+- 応答の `message.reasoning` は暗号化された思考データ（使っていない）。mini の方が nano より明確に賢い
 - `GET /v1/models` は 404
 - `<think>` タグは API 側で除去される（思考を区切りたい時は別の見出しを使う）
 - `stream: true` は OpenAI 互換の SSE（`data: {...choices[0].delta.content}` / `data: [DONE]`）。`chat_stream` で対応済みだが現在 Bot では未使用

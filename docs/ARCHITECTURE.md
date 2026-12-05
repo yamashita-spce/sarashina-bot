@@ -23,7 +23,7 @@ flowchart LR
     end
 
     subgraph API[Sarashina API]
-        MINI[sarashina3-mini<br/>回答の生成]
+        MINI[sarashina3.2-mini-thinking<br/>回答の生成]
         NANO[sarashina3-nano<br/>判定・計画・要約]
         EMB[sarashina3-embedding<br/>ベクトル化]
         RR[sarashina3-rerank<br/>並べ替え・回答度]
@@ -46,11 +46,11 @@ flowchart LR
 ## 2. Sarashina API の役割
 
 Sarashina API で使えるモデルは6つ（mini / nano / guard / embedding / rerank / translate）。この Bot はそのうち4つを使う。
-**長考（reasoning）モデルは無く**、ファイルを預けて検索してくれる仕組み（OpenAI の File Search / Vector Store のようなもの）も無い。そのため、部品を組み合わせて「考える」「検索する（RAG）」を作っている。
+mini は 2026/12 に思考モデル `sarashina3.2-mini-thinking` に置き換わった（思考レベル `reasoning_effort` は既定 low。思考のトークンも `max_completion_tokens` に含まれるため、`SarashinaClient._payload` が回答分に 4000 を上乗せする）。ファイルを預けて検索してくれる仕組み（OpenAI の File Search / Vector Store のようなもの）も無い。そのため、部品を組み合わせて「考える」「検索する（RAG）」を作っている。
 
 | モデル | レート制限 | この Bot での役割 |
 |---|---|---|
-| **sarashina3-mini** | **6 回/分**（最大のボトルネック） | 最終回答の生成だけに使う。検索の回答は `n=3` で**1リクエストに3通り**書かせる（消費は1回分） |
+| **sarashina3.2-mini-thinking** | **30 回/分**（旧 mini は 6 回/分で最大のボトルネックだった） | 最終回答の生成だけに使う。検索の回答は `n=3` で**1リクエストに3通り**書かせる（消費は1回分） |
 | **sarashina3-nano** | 60 回/分 | 「考える・判定する」役。振り分け、作業計画、チャンネル要約、思考、検索の継続判定、関連判定、回答案の審査、引用の検査、回答チェック |
 | **sarashina3-embedding** | 60 回/分 | 会話（チャンク）と質問をベクトル化し、意味の近い会話を探す。1リクエスト1テキスト。256次元に切り詰めて保存 |
 | **sarashina3-rerank** | 60 回/分 | ① 検索候補を「質問と同じ話題か」で並べ替える ② **回答度**（回答が質問への答えになっているか）を測る |
@@ -310,7 +310,7 @@ flowchart TD
 - 判定は nano（期限が来て規則で決まらなかったものに1件1回）。送る文面（チャンネルを擬人化した Bot のぼやき）だけ mini（送るときに1回。候補3つを1リクエストで出させる）
 - 全体への呼びかけでは全員へのメンションはせず、元の発言への返信で知らせる
 - 同じ発言には1回だけ送る（status = reminded）。同じ相手には72時間に1回まで（`REMINDER_COOLDOWN_HOURS`）
-- 返事が必要かは厳しめ（迷ったら送らない）。文面は嫌味・煽り口調（返信していないことだけをいじる。悪口・暴言・下ネタは `VOICE_NG` で弾く）
+- 返事が必要かは厳しめ（迷ったら送らない）。文面はタメ口のあきれたツッコミ（「まじでお前何してんの？」。返信していないことだけをいじる。悪口・暴言・下ネタは `VOICE_NG` で弾く）
 
 ## 11. ファイル構成
 

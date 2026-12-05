@@ -97,7 +97,7 @@ def strip_stock_openers(text: str) -> str:
 # 回答時に会話履歴としてそのまま渡す直近の発言数
 RECENT_TURNS = int(os.getenv("CONTEXT_RECENT_MESSAGES", "12"))
 HISTORY_LIMIT = int(os.getenv("HISTORY_LIMIT", "10"))
-MODEL = os.getenv("SARASHINA_MODEL", "sarashina3-mini")
+MODEL = os.getenv("SARASHINA_MODEL", "sarashina3.2-mini-thinking")
 CONTEXT_ENABLED = os.getenv("CONTEXT_ENABLED", "true").lower() not in ("0", "false", "no")
 CONTEXT_MODEL = os.getenv("CONTEXT_MODEL", "sarashina3-nano")
 # 思考は nano (60 RPM) が担当し、mini (6 RPM) は最終回答の1回だけに使う
@@ -146,6 +146,8 @@ sarashina = SarashinaClient(
     max_completion_tokens=int(os.getenv("SARASHINA_MAX_COMPLETION_TOKENS", "2000")),
     temperature=float(os.getenv("SARASHINA_TEMPERATURE", "0.5")),
     rpm=rpm_overrides,
+    # 思考モデル (sarashina3.2-mini-thinking) の思考レベル。low / medium / high
+    reasoning_effort=os.getenv("SARASHINA_REASONING_EFFORT", "low") or None,
 )
 # --- チャンネル横断検索 ---
 SEARCH_ENABLED = os.getenv("SEARCH_ENABLED", "true").lower() not in ("0", "false", "no")

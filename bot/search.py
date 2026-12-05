@@ -4,7 +4,7 @@
 - sarashina3-nano     … 質問が「検索」か「普通の質問」かの判定と、検索条件 (キーワード・人・期間) の抽出
 - sarashina3-embedding … 意味の近い会話 (チャンク) の検索
 - sarashina3-rerank    … 候補の会話の並べ替えと、会話の中で一番該当する発言の特定
-- sarashina3-mini      … 「まとめて」系の質問で、見つかった会話を要約 (引用リンク付き)
+- sarashina3.2-mini-thinking … 「まとめて」系の質問で、見つかった会話を要約 (引用リンク付き)
 """
 
 from __future__ import annotations
