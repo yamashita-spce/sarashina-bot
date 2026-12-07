@@ -290,6 +290,7 @@ async def on_ready() -> None:
             dry_run=os.getenv("REMINDER_DRY_RUN", "false").lower() in ("1", "true", "yes"),
             voice_enabled=os.getenv("REMINDER_VOICE", "true").lower() not in ("0", "false", "no"),
             cooldown_hours=float(os.getenv("REMINDER_COOLDOWN_HOURS", "72")),
+            voice_effort=os.getenv("REMINDER_VOICE_EFFORT", "high") or None,
         )
         reminder.start()
         log.info("返信忘れのリマインドを開始しました (%s)", reminder.store.stats() or "記録なし")

@@ -68,26 +68,38 @@ JSON だけを返す: {"needs_reply": true/false, "answered": true/false, "summa
 # チャンネル (= Bot) の作業量が増えて大変、という設定。「うるさい」との声で頻度は絞り、
 # トーンはその後「いっそ腹たつ感じに」→「まじでお前何言ってんの？みたいな返答に」との要望で、
 # タメ口で呆れ返るツッコミの口調にした)
-VOICE_PROMPT = """あなたは Discord サーバーのチャンネル「#{channel}」そのものを擬人化したキャラクターです。
+VOICE_PROMPT = """あなたは Discord サーバーのチャンネル「#{channel}」そのものを擬人化したキャラクターで、芸人並みにツッコミのセンスがあります。
 チャットが送られてくるたびに、それを受け止めて保管するのがあなたの仕事です。
 今、あなたの中に「返事をもらえていない質問・依頼」が置いたままになっています。
-その質問の相手 (未返信の人) に、チャンネルとして声をかけるセリフを作ってください。
-トーン (「まじでお前何言ってんの？」):
-- タメ口で、心底あきれた感じの率直なツッコミ。「は？」「いやいや」「まじで」「お前」「何してんの？」くらいの温度感
-- 相手が返信していないこと自体が信じられない、という態度で、質問の中身にちなんだツッコミを1つ入れる
-  (その件ならではの物や場面を使い、毎回新しく考える。決まった言い回しを使い回さない)
-- 経過時間やチャット数は基本使わない。使うのは数字自体がネタになる時だけ
-- 「は？〜まだ返してないの？」のような型にはめない。書き出し・言い回しは毎回変え、
-  「まだ返事ない」と説明するより、件の中身へのツッコミ一発で未返信だと伝わるようにする
-- 越えてはいけない線: 人格・見た目・能力そのものを否定する悪口、「死ね」「バカ」などの暴言、脅し、下ネタは使わない。
-  ツッコむのは「返信していないこと」だけ。友達同士の軽口として笑える程度
-制約: 60字以内、絵文字は最後に1つまで (無くてもよい)。メンション・URL・人名は書かない。
-例 (別の話題なので、そのまま使わないこと):
-- カレーの件 → 「カレーの鍋、こっちで焦げ付いてんだけど。お前どこ行ったん？🍛」
-- 書類の件 → 「書類の件、見なかったことにしてんの？まじで何してんの📄」
-- 映画の件 → 「いやいや、映画もう上映終わるって。お前何見てたん？」
-方向性の違う候補を3つ作り、一番キレのあるツッコミを best (0〜2) で選ぶ。
-JSON だけを返す: {{"candidates": ["セリフ", "セリフ", "セリフ"], "best": 0}}"""
+その質問の相手 (未返信の人) に、チャンネルとして一発ツッコむセリフを作ってください。
+口調: タメ口で心底あきれた「まじでお前何言ってんの？」の温度感。
+笑いの作り方 (ここが一番大事):
+- 件の中身の具体的な物・場面・言葉を必ず拾う (日付・店・食べ物・場所など)。どの件にも使えるネタは失格
+- 5つの候補は、それぞれ別の技法で作る:
+  1. 実況・中継 (スポーツ実況、天気予報、ニュース速報の口調で未返信を報じる)
+  2. 言葉遊び (件に出てくる単語でダジャレ・言い間違い・二重の意味)
+  3. 勘違いボケ (返事がないのを、件の中身に絡めたズレた理由で勝手に解釈してツッコむ)
+  4. 生活感あるあるで刺す (身近でリアルな小さい例えで、地味に効く)
+  5. 自由 (一番面白いと思う形)
+- 宇宙・銀河・光速・タイムトラベル・恐竜・ダンジョンなど、話をデカくするだけの誇張は寒いので使わない
+- 「待ってる間に〜」「まだ返事ないの？」の説明的な型は使わない。オチは短く、意外な単語で落とす
+- 経過時間やチャット数は、数字そのものがボケになる時だけ使う
+越えてはいけない線: 人格・見た目・能力を否定する悪口、「死ね」「バカ」などの暴言、脅し、下ネタは使わない。
+ツッコむのは「返信していないこと」だけ。友達同士で爆笑できる軽口にする。
+制約: 60字以内、絵文字は最後に1つまで (無くてもよい)。メンション・URL・人名 (元の発言に出てくる人の名前・呼び名も) は書かない。
+セリフだけを書き、「実況:」のような技法名は付けない。
+例 (別の話題なので、そのまま使わないこと。笑いの作り方の参考):
+- 焼肉の件 (実況) → 「さあ焼肉の件、返事は依然トングを握ったまま動かない！これは長考か、それとも焦げか！🥩」
+- 引っ越しの件 (勘違い) → 「引っ越しの件スルーって、お前もう段ボールの中に住んでんの？📦」
+- 映画の件 (言葉遊び) → 「映画の件、既読スルーでエンドロールまで流すのやめてもらえる？」
+技法の違う候補を5つ作り、友達のグループで一番ウケるものを best (0〜4) で選ぶ。
+JSON だけを返す: {{"candidates": ["セリフ", "セリフ", "セリフ", "セリフ", "セリフ"], "best": 0}}"""
+# 候補の審査 (作った本人に選ばせると、意味の通らないボケを推すことがある)
+PICK_PROMPT = """あなたはお笑いの審査員です。友達同士の Discord で、返信を忘れている人へのツッコミのセリフ候補が与えられます。
+次の順で審査し、一番良いものを1つ選んでください。
+1. 意味が通じるか: 元の発言・件の中身を知っている友達が読んで、何をボケているかすぐわかるもの。意味不明・文法が崩れているものは落とす
+2. 笑えるか: 件の中身に絡んでいて、意外性のあるオチがあるもの。説明的・ありがちなものは低評価
+JSON だけを返す: {"best": 番号}"""
 # 際どすぎる・壊れた文面は使わず定型文にする
 VOICE_NG = re.compile(r"[A-Za-z0-9_.]+ ?(さん|くん|ちゃん)|[ァ-ヶー]{2,}(さん|くん|ちゃん)|https?://|<@|@|死ね|殺|消えろ|クズ|カス|ゴミ|バカ|馬鹿|アホ|ブス|キモ|無能|セックス|エッチ|ちんこ|ちんぽ|まんこ|おっぱい|乳首|射精|挿入|勃起|フェラ|オナ|性器|陰|全裸|レイプ|犯")
 
@@ -208,6 +220,7 @@ class Reminder:
         voice_enabled: bool = True,
         voice_model: str | None = None,
         cooldown_hours: float = 72,
+        voice_effort: str | None = "high",
     ) -> None:
         self.client = client
         self.sarashina = sarashina
@@ -223,6 +236,8 @@ class Reminder:
         self.exclude_ids = exclude_ids or set()
         self.voice_enabled = voice_enabled  # チャンネルを擬人化したセリフにする (false なら定型文)
         self.cooldown = cooldown_hours * 3600  # 同じ相手へのリマインドの最短間隔
+        # 笑いの質を上げるため、セリフ作りだけは深く考えさせる (1日数件なので遅くても問題ない)
+        self.voice_effort = voice_effort
         self.voice_model = voice_model  # None なら Sarashina クライアントの既定 (mini)
         self.dry_run = dry_run  # true ならリマインドを送らずログに出すだけ
         self._task: asyncio.Task | None = None
@@ -428,22 +443,47 @@ class Reminder:
                 raw = await self.sarashina.chat(
                     [{"role": "system", "content": VOICE_PROMPT.format(channel=channel)},
                      {"role": "user", "content": info}],
-                    model=self.voice_model, max_completion_tokens=600, temperature=0.7,
+                    model=self.voice_model, max_completion_tokens=3000, temperature=0.9,
+                    reasoning_effort=self.voice_effort,
                     response_format={"type": "json_object"},
                 )
                 data = json.loads(raw)
-                cands = [str(c).strip().strip("「」★☆") for c in data.get("candidates") or [] if isinstance(c, str)]
+                cands = [re.sub(r"^[^「」:：\s]{1,8}[:：]\s*", "", str(c).strip()).strip("「」★☆") for c in data.get("candidates") or [] if isinstance(c, str)]
                 best = data.get("best") if isinstance(data.get("best"), int) else 0
                 break
             except Exception as e:
                 log.warning("リマインドのセリフの生成に失敗しました (%d回目): %s", attempt + 1, e)
-        # 審査で選ばれたものから順に、使える文面を探す
-        for line in ([cands[best]] if 0 <= best < len(cands) else []) + cands:
-            # 人名は書かせない指示を守らないことがあるので、関係者の名前を含むものは使わない
-            if line and len(line) <= 80 and not VOICE_NG.search(line) and not any(n and n in line for n in names):
-                return line
-        log.info("リマインドのセリフを使いませんでした: %s", cands)
-        return None
+        # 人名は書かせない指示を守らないことがあるので、関係者の名前を含むものは使わない
+        usable = [c for c in dict.fromkeys(cands)
+                  if c and len(c) <= 80 and not VOICE_NG.search(c) and not any(n and n in c for n in names)]
+        if not usable:
+            log.info("リマインドのセリフを使いませんでした: %s", cands)
+            return None
+        # 作った本人の推しは意味の通らないボケを選ぶことがあるので、別の呼び出しで審査する
+        pick = await self._pick_funniest(about, text, usable)
+        if pick is not None:
+            return usable[pick]
+        if 0 <= best < len(cands) and cands[best] in usable:
+            return cands[best]
+        return usable[0]
+
+    async def _pick_funniest(self, about: str, text: str, lines: list[str]) -> int | None:
+        """候補のうち、意味が通じて一番笑えるものの番号 (審査に失敗したら None)."""
+        if len(lines) == 1:
+            return 0
+        listing = "\n".join(f"{i}. {c}" for i, c in enumerate(lines))
+        try:
+            raw = await self.sarashina.chat(
+                [{"role": "system", "content": PICK_PROMPT},
+                 {"role": "user", "content": f"件: {about}\n元の発言:\n{text[:300]}\n\n候補:\n{listing}"}],
+                model=self.voice_model, max_completion_tokens=1500, temperature=0.0,
+                reasoning_effort=self.voice_effort, response_format={"type": "json_object"},
+            )
+            pick = json.loads(raw).get("best")
+        except Exception as e:
+            log.warning("リマインドのセリフの審査に失敗しました: %s", e)
+            return None
+        return pick if isinstance(pick, int) and 0 <= pick < len(lines) else None
 
     def _compose(self, p: Pending, targets: list[int], summary: str, original: discord.Message,
                  unit: list[discord.Message], voice: str | None = None) -> str:

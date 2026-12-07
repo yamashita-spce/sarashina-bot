@@ -141,6 +141,7 @@ class SarashinaClient:
         temperature: float | None,
         stream: bool = False,
         response_format: dict | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict:
         # 注意: Sarashina API は未定義フィールド (max_tokens, logprobs, stream_options 等) を 400 で拒否する
         tokens = max_completion_tokens or self.max_completion_tokens
@@ -153,8 +154,9 @@ class SarashinaClient:
         if is_thinking(model):
             # 呼び出し側の上限は回答の長さのつもりで書いているので、思考の分を足す (足さないと思考途中で切れる)
             payload["max_completion_tokens"] = min(tokens + THINKING_HEADROOM, THINKING_MAX_TOKENS)
-            if self.reasoning_effort:
-                payload["reasoning_effort"] = self.reasoning_effort
+            effort = reasoning_effort or self.reasoning_effort
+            if effort:
+                payload["reasoning_effort"] = effort
         if stream:
             payload["stream"] = True
         if response_format:
@@ -203,10 +205,11 @@ class SarashinaClient:
         retries: int = 2,
         slot: float | None = None,
         response_format: dict | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         payload = self._payload(
             messages, model or self.model, max_completion_tokens, temperature,
-            response_format=response_format,
+            response_format=response_format, reasoning_effort=reasoning_effort,
         )
         resp = await self._post(payload, retries, slot)
         async with resp:
